@@ -45,3 +45,36 @@ class TestAccountTaxChange(AccountTaxChangeCommon):
             wiz_model.with_context(
                 active_model=invoice._name, active_ids=invoice.ids
             ).default_get(list(invoice._fields))
+
+    def test_apply_tax_change_unnumbered_cancelled_invoice(self):
+        """Both wizard entry points identify a cancelled, never-posted invoice."""
+        invoice = self.invoice_tax_a
+        invoice.button_cancel()
+        self.assertFalse(invoice.display_name)
+        old_taxes = invoice.invoice_line_ids.tax_ids
+        expected_label = f"Invoice (ID: {invoice.id})"
+        with self.assertRaises(UserError) as error:
+            self.apply_tax_change(self.tax_change_a2b, invoice)
+        self.assertIn(expected_label, str(error.exception))
+        with self.assertRaises(UserError) as error:
+            self.env["account.move.apply.tax.change"].with_context(
+                active_model="account.move", active_ids=invoice.ids
+            ).default_get(["invoice_ids"])
+        self.assertIn(expected_label, str(error.exception))
+        self.assertEqual(invoice.invoice_line_ids.tax_ids, old_taxes)
+
+    def test_apply_tax_change_mixed_cancelled_invoice_labels(self):
+        """Keep numbered invoice labels alongside the unnumbered fallback."""
+        unnamed = self.invoice_tax_a
+        numbered = self.invoice_tax_b
+        unnamed.button_cancel()
+        numbered.name = "INV/TEST/0001"
+        numbered.button_cancel()
+        self.assertFalse(unnamed.display_name)
+        self.assertTrue(numbered.display_name)
+        with self.assertRaises(UserError) as error:
+            self.env["account.move.apply.tax.change"]._check_invoices(
+                (unnamed | numbered).ids
+            )
+        self.assertIn(f"Invoice (ID: {unnamed.id})", str(error.exception))
+        self.assertIn(numbered.display_name, str(error.exception))
